@@ -356,8 +356,7 @@
     <div class="status">
       <div class="msg ok" id="msg"></div>
       <button class="btn primary" id="dlBtn">⬇ Download PNG</button>
-      <button class="btn primary hide" id="zipBtn">⬇ ดาวน์โหลดทั้งหมด (.zip)</button>
-      <button class="btn hide" id="dirBtn" title="เลือกโฟลเดอร์ แล้วบันทึกทุกรูปเป็นไฟล์ PNG แยกกัน">📁 บันทึกทุกรูปลงโฟลเดอร์</button>
+      <button class="btn primary hide" id="zipBtn" title="บันทึกทุกรูปเป็นไฟล์ PNG แยกกัน">⬇ บันทึกทั้งหมด (PNG)</button>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </div>
   </div>
@@ -693,13 +692,12 @@ function renderStrip() {
   const n = photos.length, strip = $('strip');
   strip.classList.toggle('hide', !n); $('nav').classList.toggle('hide', n < 2);
   $('zipBtn').classList.toggle('hide', n < 2); $('photoClr').hidden = !n;
-  $('dirBtn').classList.toggle('hide', n < 2 || !('showDirectoryPicker' in window));
   $('cropAllBtn').classList.toggle('hide', n < 2);
   if (shareMode()) {
     $('zipBtn').textContent = `📲 บันทึกทั้งหมด (${n} รูป)`;
     $('dlBtn').textContent = n > 1 ? '📲 บันทึกรูปนี้' : '📲 บันทึกรูป';
   } else {
-    $('zipBtn').textContent = `⬇ ดาวน์โหลดทั้งหมด (.zip) · ${n} รูป`;
+    $('zipBtn').textContent = `⬇ บันทึกทั้งหมด ${n} รูป (PNG)`;
     $('dlBtn').textContent = n > 1 ? '⬇ Download PNG (รูปนี้)' : '⬇ Download PNG';
   }
   $('navTxt').textContent = `รูป ${cur + 1}/${n}`;
@@ -756,7 +754,6 @@ const renderBlob = p => new Promise(res => { const out = document.createElement(
 const canPick = () => 'showSaveFilePicker' in window;
 const FILE_TYPES = {
   png: { description:'รูป PNG', accept:{ 'image/png':['.png'] } },
-  zip: { description:'ไฟล์ ZIP', accept:{ 'application/zip':['.zip'] } },
 };
 let toastT;
 function toast(msg, ms = 4000) { const t = $('toast'); t.textContent = msg; t.classList.add('show');
@@ -777,72 +774,45 @@ $('dlBtn').onclick = async () => {
   const h = await pickSave(name, 'png'); if (h === 'cancel') return;
   try { await deliver(h, await renderBlob(p), name); } catch (e) { alert('บันทึกไม่สำเร็จ: ' + e.message); }
 };
-// บันทึกทุกรูปเป็น PNG แยกไฟล์ลงโฟลเดอร์ที่เลือก
-$('dirBtn').onclick = async () => {
+/* ---------- บันทึกทุกรูปเป็นไฟล์ PNG แยกกัน (ไม่รวมเป็น .zip) ----------
+   Chrome / Edge: เลือกโฟลเดอร์ครั้งเดียว แล้วบันทึกทุกรูปลงโฟลเดอร์นั้น
+   เบราว์เซอร์อื่น: ดาวน์โหลดทีละไฟล์ต่อกันอัตโนมัติ (ครั้งแรกเบราว์เซอร์อาจถามว่า "อนุญาตให้ดาวน์โหลดหลายไฟล์" → กดอนุญาต) */
+const uniqueNames = list => { const used = new Set();
+  return list.map(p => { let name = outName(p), k = 2; while (used.has(name)) name = outName(p).replace(/\.png$/, `-${k++}.png`); used.add(name); return name; }); };
+async function downloadEach(items, btn) {             // items: [{ name, blob? , photo? }]
+  for (let i = 0; i < items.length; i++) {
+    if (btn) btn.textContent = `กำลังบันทึก ${i + 1}/${items.length}…`;
+    const blob = items[i].blob || await renderBlob(items[i].photo);
+    saveBlob(blob, items[i].name);
+    await new Promise(r => setTimeout(r, 450));       // เว้นจังหวะ ไม่ให้เบราว์เซอร์บล็อกการดาวน์โหลดต่อเนื่อง
+  }
+}
+$('zipBtn').onclick = async () => {
+  if (shareMode()) return mobileSave(photos, $('zipBtn'));
+  const btn = $('zipBtn'), label = btn.textContent, names = uniqueNames(photos);
+  if (!('showDirectoryPicker' in window)) {
+    btn.disabled = true; $('dlBtn').disabled = true;
+    try { await downloadEach(photos.map((p, i) => ({ name:names[i], photo:p })), btn);
+      toast(`✓ ดาวน์โหลด ${photos.length} ไฟล์ PNG แล้ว — อยู่ในโฟลเดอร์ Downloads`, 6000); }
+    catch (e) { alert('บันทึกไม่สำเร็จ: ' + e.message); }
+    finally { btn.textContent = label; btn.disabled = false; $('dlBtn').disabled = false; }
+    return;
+  }
   let dir;
   try { dir = await window.showDirectoryPicker({ id:'watermark-dir', mode:'readwrite' }); }
   catch (e) { if (e.name !== 'AbortError') alert('เปิดโฟลเดอร์ไม่สำเร็จ: ' + e.message); return; }
-  const btn = $('dirBtn'), label = btn.textContent; btn.disabled = true;
+  btn.disabled = true; $('dlBtn').disabled = true;
   try {
     const exists = async n => { try { await dir.getFileHandle(n); return true; } catch (e) { return false; } };
     for (let i = 0; i < photos.length; i++) {
       btn.textContent = `กำลังบันทึก ${i + 1}/${photos.length}…`;
-      let name = outName(photos[i]), k = 2;
-      while (await exists(name)) name = outName(photos[i]).replace(/\.png$/, `-${k++}.png`);   // ไม่เขียนทับไฟล์เดิม
+      let name = names[i], k = 2;
+      while (await exists(name)) name = names[i].replace(/\.png$/, `-${k++}.png`);   // ไม่เขียนทับไฟล์เดิม
       const fh = await dir.getFileHandle(name, { create:true }), w = await fh.createWritable();
       await w.write(await renderBlob(photos[i])); await w.close();
     }
-    toast(`✓ บันทึก ${photos.length} รูปลงโฟลเดอร์ “${dir.name}” แล้ว`);
+    toast(`✓ บันทึก ${photos.length} ไฟล์ PNG ลงโฟลเดอร์ “${dir.name}” แล้ว`);
   } catch (e) { alert('บันทึกไม่สำเร็จ: ' + e.message); }
-  finally { btn.textContent = label; btn.disabled = false; }
-};
-
-/* ---------- ZIP (ไม่บีบอัด เพราะ PNG บีบอัดอยู่แล้ว) — เขียนเอง ไม่ต้องใช้ไลบรารีภายนอก ---------- */
-const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
-function makeZip(files) {
-  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
-  const d = new Date(), tm = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
-        dt = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
-  for (const f of files) {
-    const nm = enc.encode(f.name), crc = crc32(f.data), sz = f.data.length;
-    const h = new DataView(new ArrayBuffer(30));
-    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); // 0x0800 = ชื่อไฟล์ UTF-8 (ภาษาไทยได้)
-    h.setUint16(10, tm, true); h.setUint16(12, dt, true); h.setUint32(14, crc, true);
-    h.setUint32(18, sz, true); h.setUint32(22, sz, true); h.setUint16(26, nm.length, true);
-    parts.push(h.buffer, nm, f.data);
-    const c = new DataView(new ArrayBuffer(46));
-    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
-    c.setUint16(12, tm, true); c.setUint16(14, dt, true); c.setUint32(16, crc, true);
-    c.setUint32(20, sz, true); c.setUint32(24, sz, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
-    central.push(c.buffer, nm);
-    off += 30 + nm.length + sz;
-  }
-  const cdSize = central.reduce((s, p) => s + p.byteLength, 0);
-  const e = new DataView(new ArrayBuffer(22));
-  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
-  e.setUint32(12, cdSize, true); e.setUint32(16, off, true);
-  return new Blob([...parts, ...central, e.buffer], { type:'application/zip' });
-}
-$('zipBtn').onclick = async () => {
-  if (shareMode()) return mobileSave(photos, $('zipBtn'));
-  const zipName = `watermarked-${photos.length}-photos-${SIZES[S.size].label.replace(':','x')}.zip`;
-  const h = await pickSave(zipName, 'zip'); if (h === 'cancel') return;
-  const btn = $('zipBtn'), label = btn.textContent; btn.disabled = true; $('dlBtn').disabled = true;
-  try {
-    const files = [], used = new Set();
-    for (let i = 0; i < photos.length; i++) {
-      btn.textContent = `กำลังสร้าง ${i + 1}/${photos.length}…`;
-      await new Promise(r => setTimeout(r, 0));                 // ให้หน้าจออัปเดตความคืบหน้า
-      let name = outName(photos[i]), n = 2;
-      while (used.has(name)) name = outName(photos[i]).replace(/\.png$/, `-${n++}.png`);
-      used.add(name);
-      files.push({ name, data:new Uint8Array(await (await renderBlob(photos[i])).arrayBuffer()) });
-    }
-    btn.textContent = 'กำลังรวมไฟล์ ZIP…';
-    await deliver(h, makeZip(files), zipName);
-  } catch (err) { alert('สร้างไฟล์ ZIP ไม่สำเร็จ: ' + err.message); }
   finally { btn.textContent = label; btn.disabled = false; $('dlBtn').disabled = false; }
 };
 
@@ -865,10 +835,8 @@ async function shareNow(files) {
   catch (e) { if (e.name === 'AbortError') return true; return false; }   // ผู้ใช้กดปิดเมนูแชร์ = จบ
 }
 async function downloadFiles(files) {
-  if (files.length === 1) { saveBlob(files[0], files[0].name); }
-  else { const items = []; for (const f of files) items.push({ name:f.name, data:new Uint8Array(await f.arrayBuffer()) });
-    saveBlob(makeZip(items), `watermarked-${files.length}-photos-${SIZES[S.size].label.replace(':','x')}.zip`); }
-  toast('✓ ดาวน์โหลดแล้ว — ดูได้ในแอป Files / ไฟล์ของฉัน');
+  await downloadEach(files.map(f => ({ name:f.name, blob:f })));
+  toast(`✓ ดาวน์โหลด ${files.length} ไฟล์ PNG แล้ว — ดูได้ในแอป Files / ไฟล์ของฉัน`);
 }
 async function mobileSave(list, btn) {
   const label = btn.textContent; btn.disabled = true;
@@ -890,7 +858,7 @@ async function mobileSave(list, btn) {
   if (await shareNow(files)) return;
   openModal('รูปพร้อมแล้ว', `สร้างลายน้ำเสร็จ ${files.length} รูป<br>แตะ “บันทึก / แชร์” แล้วเลือก <b>บันทึกรูปภาพ</b> (iPhone/iPad) หรือแอปที่ต้องการ (Android)`, [
     { text:`📲 บันทึก / แชร์ ${files.length} รูป`, primary:true, onclick:() => shareNow(files) },
-    { text: files.length > 1 ? 'ดาวน์โหลดเป็นไฟล์ .zip' : 'ดาวน์โหลดเป็นไฟล์', onclick:() => downloadFiles(files) },
+    { text: files.length > 1 ? `ดาวน์โหลดเป็นไฟล์ PNG (${files.length} ไฟล์)` : 'ดาวน์โหลดเป็นไฟล์ PNG', onclick:() => downloadFiles(files) },
     { text:'ยกเลิก' },
   ]);
 }
