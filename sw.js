@@ -1,6 +1,6 @@
 // Service worker ของแอป Preeya — ทำให้เปิดใช้ได้แม้ไม่มีอินเทอร์เน็ต
 // เมื่อแก้ไฟล์ในแอปแล้วอัปโหลดใหม่ ให้เปลี่ยนเลขเวอร์ชันด้านล่าง (เช่น v2) เพื่อให้มือถือโหลดของใหม่
-const VERSION = 'preeya-v5';
+const VERSION = 'preeya-v6';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
